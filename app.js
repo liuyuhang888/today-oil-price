@@ -51,7 +51,7 @@
         const label = direction === 'up' ? '上涨' : direction === 'down' ? '下跌' : '持平';
         detail = `<span class="stat-change stat-change-${direction}">${label} ${symbol}${(cents / 100).toFixed(2)} 元/升</span><span class="stat-compare-date">上次调价 ${escape(comparison.date)} 生效 · ${comparison.count} 个地区</span>`;
       }
-      return `<article class="stat"><div class="stat-label">${name} · 全国均价</div><div class="stat-value">${format(average(values))} <small>元/升</small></div><div class="stat-comparison">${detail}</div><div class="stat-foot">${values.length} 个地区参与均价统计</div></article>`;
+      return `<article class="stat"><h3 class="stat-label">${name}</h3><div class="stat-value">${format(average(values))} <small>元/升</small></div><div class="stat-comparison">${detail}</div><div class="stat-foot">${values.length} 个地区参与均价统计</div></article>`;
     }).join('');
   }
   function renderRanking() {
@@ -59,9 +59,12 @@
     const list = entries(data.provinces, field);
     const ordered = list.slice().sort((a,b) => a.value - b.value || a.name.localeCompare(b.name, 'zh-CN'));
     function rows(items, target, high) {
-      $(target).className = high ? 'high-list' : '';
-      const max = Math.max(...items.map(x => x.value), 1);
-      $(target).innerHTML = items.length ? items.map((item, i) => `<div class="rank-row"><span class="rank-number">${String(i + 1).padStart(2, '0')}</span><span class="rank-name">${escape(item.name)}</span><span class="bar" aria-hidden="true"><span style="width:${item.value / max * 100}%"></span></span><span class="rank-price">${format(item.value)}</span></div>`).join('') : '<div class="empty">暂无该油品价格</div>';
+      if (!items.length) {
+        $(target).innerHTML = '<div class="empty">暂无该油品价格</div>';
+        return;
+      }
+      const max = ordered[ordered.length - 1].value;
+      $(target).innerHTML = `<ol role="list" class="rank-list${high ? ' high-list' : ''}">${items.map((item, i) => `<li class="rank-row"><span class="rank-number" aria-hidden="true">${String(i + 1).padStart(2, '0')}</span><span class="rank-name">${escape(item.name)}</span><span class="bar" aria-hidden="true"><span style="width:${item.value / max * 100}%"></span></span><span class="rank-price">${format(item.value)}</span></li>`).join('')}</ol>`;
     }
     rows(ordered.slice(0, 10), 'rank-low', false);
     rows(list.slice().sort((a,b) => b.value - a.value || a.name.localeCompare(b.name, 'zh-CN')).slice(0, 10), 'rank-high', true);
@@ -75,8 +78,10 @@
     const regionOf = {};
     Object.keys(regions).forEach(region => regions[region].forEach(name => { regionOf[name] = region; }));
     const names = Object.keys(data.provinces).filter(name => name.toLowerCase().includes(keyword)).sort((a,b) => a.localeCompare(b, 'zh-CN'));
+    const status = $('table-status');
+    if (status) status.textContent = names.length ? `显示 ${names.length} 个地区` : '没有找到匹配的省份';
     if (!names.length) { $('content').innerHTML = '<div class="empty">没有找到匹配的省份，请尝试其他关键词。</div>'; return; }
-    $('content').innerHTML = `<div class="table-wrap"><table><thead><tr><th scope="col">省份 / 地区</th>${fuels.map(([,name]) => `<th scope="col">${name}</th>`).join('')}</tr></thead><tbody>${names.map(name => `<tr><td>${escape(name)}<span class="region-tag">${escape(regionOf[name] || '其他')}</span></td>${fuels.map(([field]) => `<td>${format(price(data.provinces[name][field]))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    $('content').innerHTML = `<div class="table-wrap" role="region" aria-label="全国油价表格" tabindex="0"><table><thead><tr><th scope="col">省份 / 地区</th>${fuels.map(([,name]) => `<th scope="col">${name}</th>`).join('')}</tr></thead><tbody>${names.map(name => `<tr><th scope="row">${escape(name)}<span class="region-tag">${escape(regionOf[name] || '其他')}</span></th>${fuels.map(([field]) => `<td>${format(price(data.provinces[name][field]))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   }
   // UAPI returns nearby administrative centroids, so treat results as estimates.
   const provinceNames = Object.values(regions).flat();
@@ -410,8 +415,14 @@
 
   const chartColors = ['#237957', '#e19a39', '#557cc8', '#b76176', '#8f73b7', '#27a0a2', '#bb7954'];
   $('trend-region').innerHTML = '<option value="北京">北京</option>' + Object.keys(regions).map(region => `<option value="${escape(region)}">${escape(region)}</option>`).join('');
+  const chart = $('chart');
+  let chartWidth, chartHeight;
 
   function renderChart() {
+    chartWidth = chart.clientWidth || 1000;
+    chartHeight = chart.clientHeight || 240;
+    const announcement = $('chart-announcement');
+    if (announcement) announcement.textContent = '';
     const field = $('trend-fuel').value, region = $('trend-region').value, year = beijingYear();
     const fuel = fuels.find(item => item[0] === field);
     const names = region === '北京' ? ['北京'] : (regions[region] || []);
@@ -437,34 +448,48 @@
       return;
     }
     $('chart-meta').textContent = `${days[0].date} 至 ${days[days.length - 1].date} · ${days.length} 个日期有记录`;
-    const width = 1000, height = 240, left = 48, right = 20, top = 20, bottom = 35;
+    const width = chartWidth, height = chartHeight, left = 48, right = 20, top = 20, bottom = 35;
     const values = days.flatMap(day => day.values.filter(value => value !== null));
     const min = Math.min(...values), max = Math.max(...values);
     const padding = Math.max((max - min) * .2, .1), low = min - padding, high = max + padding;
     const start = Date.parse(year + '-01-01T00:00:00Z'), end = Date.parse((Number(year) + 1) + '-01-01T00:00:00Z');
     const x = date => left + (Date.parse(date + 'T00:00:00Z') - start) / (end - start) * (width - left - right);
     const y = value => top + (high - value) / (high - low) * (height - top - bottom);
-    const grid = Array.from({length: 4}, (_, i) => { const yy = top + i * (height - top - bottom) / 3; return `<line x1="${left}" x2="${width-right}" y1="${yy}" y2="${yy}" stroke="#edf1ed"/><text x="${left-10}" y="${yy+4}" text-anchor="end" fill="#a0ada3" font-size="12">${(high-i*(high-low)/3).toFixed(2)}</text>`; }).join('');
-    const ticks = [1,4,7,10,12].map(month => `<text x="${x(`${year}-${String(month).padStart(2,'0')}-01`)}" y="${height-4}" text-anchor="middle" fill="#a0ada3" font-size="12">${month}月</text>`).join('');
+    const grid = Array.from({length: 4}, (_, i) => {
+      const yy = top + i * (height - top - bottom) / 3;
+      return `<line x1="${left}" x2="${width - right}" y1="${yy}" y2="${yy}" stroke="#dce4ed"/><text x="${left - 9}" y="${yy + 4}" text-anchor="end" fill="#546478" font-size="12">${(high - i * (high - low) / 3).toFixed(2)}</text>`;
+    }).join('');
+    const ticks = [1, 4, 7, 10, 12].map(month => `<text x="${x(`${year}-${String(month).padStart(2, '0')}-01`)}" y="${height - 10}" text-anchor="middle" fill="#546478" font-size="12">${month}月</text>`).join('');
     const paths = visible.map(item => {
       const lines = item.points.slice(1).map((day, i) => {
         const previous = item.points[i];
         const gap = Date.parse(day.date) - Date.parse(previous.date) > 86400000;
-        return `<line x1="${x(previous.date)}" y1="${y(previous.values[item.index])}" x2="${x(day.date)}" y2="${y(day.values[item.index])}" stroke="${item.color}" stroke-width="2" ${gap ? 'stroke-dasharray="5 5"' : ''} vector-effect="non-scaling-stroke"/>`;
+        return `<line x1="${x(previous.date)}" y1="${y(previous.values[item.index])}" x2="${x(day.date)}" y2="${y(day.values[item.index])}" stroke="${item.color}" stroke-width="2" stroke-linecap="round" ${gap ? 'stroke-dasharray="5 5"' : ''} vector-effect="non-scaling-stroke"/>`;
       }).join('');
       const dots = item.points.map(day => `<circle cx="${x(day.date)}" cy="${y(day.values[item.index])}" r="3" fill="${item.color}" vector-effect="non-scaling-stroke"/>`).join('');
       return lines + dots;
     }).join('');
-    $('chart').innerHTML = `<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="${escape(year + '年' + region + (fuel ? fuel[1] : '') + '各省价格走势')}" tabindex="0"><g>${grid}${ticks}${paths}<line class="chart-cursor" x1="0" x2="0" y1="${top}" y2="${height-bottom}" stroke="#879b8c" stroke-width="1" stroke-dasharray="4 4" vector-effect="non-scaling-stroke" visibility="hidden"/></g></svg><div class="chart-tooltip" role="status" aria-live="polite" hidden></div>`;
-    const chart = $('chart'), svg = chart.querySelector('svg'), cursor = chart.querySelector('.chart-cursor'), tooltip = chart.querySelector('.chart-tooltip');
+    chart.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escape(year + '年' + region + (fuel ? fuel[1] : '') + '各省价格走势')}" aria-describedby="chart-hint" tabindex="0"><g>${grid}${ticks}${paths}<line class="chart-cursor" x1="0" x2="0" y1="${top}" y2="${height - bottom}" stroke="#637990" stroke-width="1" stroke-dasharray="4 4" vector-effect="non-scaling-stroke" visibility="hidden"/></g></svg><div class="chart-tooltip" aria-hidden="true" hidden></div>`;
+    const svg = chart.querySelector('svg'), cursor = chart.querySelector('.chart-cursor'), tooltip = chart.querySelector('.chart-tooltip');
     let selected = 0;
-    function showDate(index) {
+    function showDate(index, announce = false) {
       selected = index;
       const day = days[index], position = x(day.date);
       cursor.setAttribute('x1', position); cursor.setAttribute('x2', position); cursor.setAttribute('visibility', 'visible');
       tooltip.innerHTML = `<strong>${escape(day.date)}</strong><span class="tooltip-source">${day.source === 'eastmoney' ? '东方财富调价记录' : '本地归档'} · 元/升</span>${series.map(item => `<div class="tooltip-row"><span><i style="background:${item.color}"></i>${escape(item.name)}</span><b>${format(day.values[item.index])}</b></div>`).join('')}`;
       tooltip.hidden = false;
       tooltip.classList.toggle('tooltip-left', position > width * .55);
+      if (announce && announcement) {
+        const summary = series.map(item => {
+          const value = day.values[item.index];
+          return `${item.name} ${value === null ? '无数据' : format(value) + ' 元每升'}`;
+        });
+        announcement.textContent = [day.date, ...summary].join('，');
+      }
+    }
+    function hideDate() {
+      tooltip.hidden = true;
+      cursor.setAttribute('visibility', 'hidden');
     }
     function selectPointer(event) {
       const rect = svg.getBoundingClientRect();
@@ -476,14 +501,28 @@
     }
     svg.addEventListener('pointermove', event => { if (event.pointerType !== 'touch') selectPointer(event); });
     svg.addEventListener('pointerdown', selectPointer);
-    svg.addEventListener('pointerleave', event => { if (event.pointerType !== 'touch') { tooltip.hidden = true; cursor.setAttribute('visibility', 'hidden'); } });
+    svg.addEventListener('pointerleave', event => { if (event.pointerType !== 'touch') hideDate(); });
+    svg.addEventListener('pointercancel', hideDate);
     svg.addEventListener('keydown', event => {
-      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      if (event.key === 'Escape') { hideDate(); return; }
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
-      if (tooltip.hidden) showDate(event.key === 'ArrowLeft' ? days.length - 1 : 0);
-      else showDate(Math.max(0, Math.min(days.length - 1, selected + (event.key === 'ArrowRight' ? 1 : -1))));
+      if (event.key === 'Home') showDate(0, true);
+      else if (event.key === 'End') showDate(days.length - 1, true);
+      else if (tooltip.hidden) showDate(event.key === 'ArrowLeft' ? days.length - 1 : 0, true);
+      else showDate(Math.max(0, Math.min(days.length - 1, selected + (event.key === 'ArrowRight' ? 1 : -1))), true);
     });
-    svg.addEventListener('blur', () => { tooltip.hidden = true; cursor.setAttribute('visibility', 'hidden'); });
+    svg.addEventListener('blur', hideDate);
+  }
+  if (typeof ResizeObserver === 'function') {
+    const chartObserver = new ResizeObserver(() => {
+      if (history && (chart.clientWidth !== chartWidth || chart.clientHeight !== chartHeight)) {
+        const wasFocused = chart.contains(document.activeElement);
+        renderChart();
+        if (wasFocused) chart.querySelector('svg')?.focus({preventScroll: true});
+      }
+    });
+    chartObserver.observe(chart);
   }
   function renderFreshness() {
     const timestamp = new Date(data.updated_at).getTime();
@@ -499,10 +538,12 @@
       const calendar = await response.json();
       const now = Date.now();
       const next = (calendar.windows || []).find(date => Date.parse(date + 'T16:00:00Z') > now);
-      $('adjustment-next').textContent = next ? next + ' 24时（北京时间）' : '暂无可核验的窗口日期';
+      $('adjustment-next').innerHTML = next
+        ? `<time datetime="${escape(next)}">${escape(next)}</time><span class="adjustment-label adjustment-time">24时（北京时间）</span>`
+        : '暂无可核验的窗口日期';
       const last = calendar.last_notice;
       if (last && Date.parse(last.date + 'T16:00:00Z') <= now) {
-        $('adjustment-last').innerHTML = `已收录公告：${escape(last.date)} · ${escape(last.text)} <a href="${escape(last.url || calendar.official)}" target="_blank" rel="noopener">官方公告 ↗</a>`;
+        $('adjustment-last').innerHTML = `<time datetime="${escape(last.date)}">${escape(last.date)}</time> · ${escape(last.text)} <a href="${escape(last.url || calendar.official)}" target="_blank" rel="noopener">官方公告 ↗</a>`;
       } else $('adjustment-last').textContent = '暂无可核验的最近公告';
       $('adjustment-tip').innerHTML = `公告可能不是最新结果；窗口日期仅供参考，调价结果以官方公告为准。<a href="${escape(calendar.source)}" target="_blank" rel="noopener">日历来源 ↗</a>`;
     } catch (_) { $('adjustment-last').textContent = '调价信息暂不可用'; $('adjustment-next').textContent = '—'; }
@@ -518,6 +559,7 @@
       data = await loadLatest();
       const date = new Date(data.updated_at);
       $('updated').textContent = isNaN(date) ? (data.updated_at || '未知') : new Intl.DateTimeFormat('zh-CN', {timeZone:'Asia/Shanghai', year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(date) + '（北京时间）';
+      if (!isNaN(date)) $('updated').dateTime = date.toISOString();
       renderFreshness(); renderStats(); renderRanking(); renderTable(); populateLocal(); $('locate-button').disabled = false;
       const saved = readPreferences();
       if (saved.province && data.provinces[saved.province]) { $('local-province').value = saved.province; displayLocal(saved.province, '已保存地区 · 省级参考价'); }

@@ -2,17 +2,14 @@ name: Update & Deploy
 
 on:
   schedule:
-    # 北京时间 06:20 / 22:20 各更新一次（cron 为 UTC，需 -8h）
+    # 北京时间 06:20 / 22:20 各更新一次（cron 为 UTC）
     - cron: '20 22 * * *'
     - cron: '20 14 * * *'
   push:
     branches: [main]
   workflow_dispatch:
 
-permissions:
-  contents: write
-  pages: write
-  id-token: write
+permissions: {}
 
 concurrency:
   group: pages
@@ -20,11 +17,19 @@ concurrency:
 
 jobs:
   update:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    outputs:
+      artifact_name: ${{ steps.package.outputs.artifact_name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          ref: main
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
@@ -40,27 +45,54 @@ jobs:
             echo "no data change, skip commit"
           else
             git commit -m "chore(data): update oil prices $(TZ=Asia/Shanghai date '+%F %H:%M')"
-            git push
+            git push origin HEAD:main
           fi
+
+      - name: Stage static site
+        id: package
+        run: |
+          mkdir -p _site
+          cp index.html styles.css app.js _site/
+          cp -R data _site/
+          # A full rerun can leave the previous attempt's artifact in this run.
+          echo "artifact_name=github-pages-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          name: ${{ steps.package.outputs.artifact_name }}
+          path: _site
+          retention-days: 7
 
   deploy:
     needs: update
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.retry.outputs.page_url || steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
+      - name: Read Pages configuration
+        uses: actions/configure-pages@v6
 
-      - uses: actions/configure-pages@v5
+      - name: Deploy to GitHub Pages
+        id: deployment
+        continue-on-error: true
+        uses: actions/deploy-pages@v5
         with:
-          enablement: true
+          artifact_name: ${{ needs.update.outputs.artifact_name }}
 
-      - uses: actions/upload-pages-artifact@v3
+      - name: Back off before retrying
+        if: ${{ !cancelled() && steps.deployment.outcome == 'failure' }}
+        # Give artifact indexing and the Pages deployment time to settle.
+        run: sleep 60
+
+      - name: Retry Pages deployment
+        id: retry
+        if: ${{ steps.deployment.outcome == 'failure' }}
+        uses: actions/deploy-pages@v5
         with:
-          path: .
-
-      - id: deployment
-        uses: actions/deploy-pages@v4
+          artifact_name: ${{ needs.update.outputs.artifact_name }}
